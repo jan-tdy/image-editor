@@ -71,6 +71,8 @@ def undo_triage_journal(path: Path) -> list[str]:
         src = Path(entry["src"])
         dst = Path(entry["dst"])
         if src.exists():
+            if not dst.exists():
+                continue
             warnings.append(f"{src.name}: original path already exists")
             remaining.append(entry)
             continue
