@@ -9,7 +9,7 @@ import os
 import random
 import shutil
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -219,11 +219,8 @@ def build_plan(session: TriageSession, favourite_dir: str) -> list[PlannedAction
 @dataclass
 class ExecuteResult:
     done: int = 0
-    errors: list[str] = None
-
-    def __post_init__(self):
-        if self.errors is None:
-            self.errors = []
+    errors: list[str] = field(default_factory=list)
+    moves: list[tuple[str, str]] = field(default_factory=list)
 
 
 def execute_plan(plan: list[PlannedAction], trash_fn: Callable[[str], None] | None) -> ExecuteResult:
@@ -239,6 +236,7 @@ def execute_plan(plan: list[PlannedAction], trash_fn: Callable[[str], None] | No
                 if os.path.exists(item.dst):
                     raise FileExistsError("target already exists")
                 shutil.move(item.src, item.dst)
+                result.moves.append((item.src, item.dst))
             else:
                 continue
             result.done += 1
