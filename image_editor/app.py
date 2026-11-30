@@ -1353,12 +1353,12 @@ class MainWindow(QMainWindow):
         try:
             warnings = undo_triage_journal(journal)
         except (OSError, ValueError) as exc:
-            QMessageBox.critical(self, "Undo Last Triage", f"Could not read the undo journal:\\n{exc}")
+            QMessageBox.critical(self, "Undo Last Triage", f"Could not read the undo journal:\n{exc}")
             return
         if not journal.exists():
             self.settings.setValue(TRIAGE_JOURNAL_SETTINGS_KEY, "")
         if warnings:
-            QMessageBox.warning(self, "Undo Last Triage", "Undo finished with warnings:\\n" + "\\n".join(warnings))
+            QMessageBox.warning(self, "Undo Last Triage", "Undo finished with warnings:\n" + "\n".join(warnings))
         else:
             QMessageBox.information(self, "Undo Last Triage", "Photo Triage changes reverted.")
         self._reload_after_external_change()
