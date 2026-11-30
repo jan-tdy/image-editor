@@ -236,7 +236,7 @@ def execute_plan(plan: list[PlannedAction], trash_fn: Callable[[str], None] | No
                 if os.path.exists(item.dst):
                     raise FileExistsError("target already exists")
                 shutil.move(item.src, item.dst)
-                result.moves.append((item.src, item.dst))
+                result.moves.append((os.path.abspath(item.src), os.path.abspath(item.dst)))
             else:
                 continue
             result.done += 1
