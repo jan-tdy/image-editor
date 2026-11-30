@@ -28,6 +28,7 @@ def write_triage_journal(moves: list[tuple[str, str]], directory: Path) -> Path:
     """Persist successfully moved/renamed files and return the journal path."""
     if not moves:
         raise ValueError("No moved files to journal")
+    directory = Path(os.path.abspath(directory))
     directory.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
     path = directory / f"{JOURNAL_PREFIX}{now.strftime('%Y%m%d-%H%M%S-%f')}{JOURNAL_SUFFIX}"
