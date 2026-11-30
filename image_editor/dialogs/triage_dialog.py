@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import os
 from datetime import datetime
+from pathlib import Path
 
 from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtGui import QKeyEvent, QPainter, QPixmap
@@ -32,6 +33,7 @@ from ..constants import APP_NAME, APP_ORG
 from ..core import triage_ops as ops
 from ..core.convert import pil_to_qpixmap
 from ..core.image_ops import load_with_orientation
+from ..workers.triage_journal import TRIAGE_JOURNAL_SETTINGS_KEY, write_triage_journal
 from ..widgets.compare_panel import ComparePanel
 
 try:
@@ -238,6 +240,7 @@ class TriageReviewDialog(QDialog):
         self.session = session
         self.favourite_dir = favourite_dir
         self.executed: ops.ExecuteResult | None = None
+        self.last_journal_path: Path | None = None
         self._cache: dict[str, QPixmap] = {}
 
         # Onion-skin / blink comparison against the previously reviewed
@@ -390,7 +393,18 @@ class TriageReviewDialog(QDialog):
                 self.refresh()
             return False
         self.executed = ops.execute_plan(plan, send2trash)
+        if self.executed.moves:
+            try:
+                source_dir = Path(self.session.all_paths[0]).parent
+                self.last_journal_path = write_triage_journal(self.executed.moves, source_dir)
+            except (OSError, ValueError) as exc:
+                self.executed.errors.append(f"Could not save the undo journal: {exc}")
+
         text = f"{self.executed.done} change(s) applied."
+        if self.last_journal_path:
+            text += "\n\nMoved and renamed files can be undone with Tools → Undo Last Triage."
+        if any(item.action == ops.TRASH for item in plan):
+            text += "\nPhotos sent to the system trash must be restored from the system trash."
         if self.executed.errors:
             text += "\n\nProblems:\n" + "\n".join(self.executed.errors[:20])
             QMessageBox.warning(self, "Photo Triage", text)
@@ -592,4 +606,10 @@ def run_photo_triage(parent=None, settings: QSettings | None = None) -> bool:
         return False
     review = TriageReviewDialog(parent, ops.TriageSession(paths), setup.favourite_dir())
     review.exec()
+    if review.executed is not None:
+        path = review.last_journal_path
+        setup.settings.setValue(
+            TRIAGE_JOURNAL_SETTINGS_KEY,
+            str(path) if path and path.exists() else "",
+        )
     return review.executed is not None and review.executed.done > 0
