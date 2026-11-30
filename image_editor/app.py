@@ -1347,7 +1347,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue(TRIAGE_JOURNAL_SETTINGS_KEY, "")
             QMessageBox.information(self, "Undo Last Triage", "There is no Photo Triage run to undo.")
             return
-        question = f"Revert the moved and renamed files from the last Photo Triage run?\\n\\nJournal: {journal}"
+        question = f"Revert the moved and renamed files from the last Photo Triage run?\n\nJournal: {journal}"
         if QMessageBox.question(self, "Undo Last Triage", question) != QMessageBox.StandardButton.Yes:
             return
         try:
