@@ -42,6 +42,7 @@ from .dialogs.batch_dialog import BatchDialog
 from .workers.batch_journal import undo_journal
 from .dialogs.stitch_dialog import StitchDialog
 from .dialogs.triage_dialog import run_photo_triage
+from .workers.triage_journal import TRIAGE_JOURNAL_SETTINGS_KEY, undo_triage_journal
 from .models.file_model import FolderNavigator
 from .widgets.adjustments_panel import AdjustmentsPanel
 from .widgets.compare_panel import NEXT as COMPARE_NEXT
@@ -540,6 +541,9 @@ class MainWindow(QMainWindow):
         self.act_undo_batch = QAction("Undo Last Batch...", self)
         self.act_undo_batch.triggered.connect(self.undo_last_batch)
 
+        self.act_undo_triage = QAction("Undo Last Triage...", self)
+        self.act_undo_triage.triggered.connect(self.undo_last_triage)
+
         self.act_keep_metadata = QAction("Keep Metadata on Save", self, checkable=True)
         self.act_keep_metadata.setToolTip("Keep EXIF and the ICC colour profile when saving (orientation is reset)")
         self.act_keep_metadata.setChecked(self.settings.value("save/keep_metadata", True, type=bool))
@@ -629,6 +633,7 @@ class MainWindow(QMainWindow):
         tools_menu = menubar.addMenu("&Tools")
         tools_menu.addAction(self.act_batch)
         tools_menu.addAction(self.act_undo_batch)
+        tools_menu.addAction(self.act_undo_triage)
         tools_menu.addAction(self.act_stitch)
         tools_menu.addAction(self.act_autostack)
         tools_menu.addAction(self.act_triage)
@@ -1333,6 +1338,29 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Undo Last Batch", "Undo finished with warnings:\n" + "\n".join(warnings))
         else:
             QMessageBox.information(self, "Undo Last Batch", "Batch changes reverted.")
+        self._reload_after_external_change()
+
+    def undo_last_triage(self) -> None:
+        raw = self.settings.value(TRIAGE_JOURNAL_SETTINGS_KEY, "", type=str)
+        journal = Path(raw) if raw else None
+        if journal is None or not journal.exists():
+            self.settings.setValue(TRIAGE_JOURNAL_SETTINGS_KEY, "")
+            QMessageBox.information(self, "Undo Last Triage", "There is no Photo Triage run to undo.")
+            return
+        question = f"Revert the moved and renamed files from the last Photo Triage run?\\n\\nJournal: {journal}"
+        if QMessageBox.question(self, "Undo Last Triage", question) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            warnings = undo_triage_journal(journal)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Undo Last Triage", f"Could not read the undo journal:\\n{exc}")
+            return
+        if not journal.exists():
+            self.settings.setValue(TRIAGE_JOURNAL_SETTINGS_KEY, "")
+        if warnings:
+            QMessageBox.warning(self, "Undo Last Triage", "Undo finished with warnings:\\n" + "\\n".join(warnings))
+        else:
+            QMessageBox.information(self, "Undo Last Triage", "Photo Triage changes reverted.")
         self._reload_after_external_change()
 
     def _set_keep_metadata(self, checked: bool) -> None:
