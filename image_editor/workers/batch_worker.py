@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,7 +120,17 @@ def _save_image(image, out_path: Path, jpeg_quality: int, metadata: image_ops.Im
     # metadata=None strips: explicit empty values, because PNG/TIFF would
     # otherwise copy the source ICC profile automatically.
     save_kwargs.update(image_ops.metadata_save_kwargs(metadata, ext, image.size))
-    image.save(out_path, **save_kwargs)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{out_path.stem}.tmp-", suffix=out_path.suffix, dir=out_path.parent
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        image.save(temp_path, **save_kwargs)
+        os.replace(temp_path, out_path)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
 
 
 def _resolve_out_path(job: BatchFileJob, settings: BatchSettings) -> Path:
