@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import os
 import shutil
-import tempfile
+import stat
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,17 +121,31 @@ def _save_image(image, out_path: Path, jpeg_quality: int, metadata: image_ops.Im
     # metadata=None strips: explicit empty values, because PNG/TIFF would
     # otherwise copy the source ICC profile automatically.
     save_kwargs.update(image_ops.metadata_save_kwargs(metadata, ext, image.size))
-    fd, temp_name = tempfile.mkstemp(
-        prefix=f".{out_path.stem}.tmp-", suffix=out_path.suffix, dir=out_path.parent
-    )
-    os.close(fd)
-    temp_path = Path(temp_name)
+    # Match the former direct-save behavior for symlinked destinations:
+    # write beside the target and replace the target, leaving the link intact.
+    target_path = out_path.resolve(strict=False) if out_path.is_symlink() else out_path
+    existing_mode = stat.S_IMODE(target_path.stat().st_mode) if target_path.exists() else None
+
+    while True:
+        temp_path = target_path.with_name(
+            f".{target_path.stem}.tmp-{uuid.uuid4().hex}{out_path.suffix}"
+        )
+        try:
+            # Exclusive creation avoids races; the normal 0o666 mode is
+            # filtered by the process umask just like a regular image save.
+            with temp_path.open("xb"):
+                pass
+            break
+        except FileExistsError:
+            continue
+
     try:
+        if existing_mode is not None:
+            os.chmod(temp_path, existing_mode)
         image.save(temp_path, **save_kwargs)
-        os.replace(temp_path, out_path)
-    except Exception:
+        os.replace(temp_path, target_path)
+    finally:
         temp_path.unlink(missing_ok=True)
-        raise
 
 
 def _resolve_out_path(job: BatchFileJob, settings: BatchSettings) -> Path:
