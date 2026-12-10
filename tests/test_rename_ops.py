@@ -69,6 +69,20 @@ class RenameOpsTests(unittest.TestCase):
         result = preview_names([str(self.second)], RenamePlan(pattern="{n}", start=-3, digits=3))[0]
         self.assertEqual(result.new_name, "000.png")
 
+    def test_preview_rejects_names_that_escape_the_source_folder(self):
+        for pattern in (
+            "../x_{name}{ext}",
+            "sub/{name}{ext}",
+            r"C:\\x_{name}{ext}",
+            "/abs_{name}{ext}",
+            "{name}" + chr(0) + "{ext}",
+            ".",
+            "..",
+        ):
+            with self.subTest(pattern=pattern):
+                result = preview_names([str(self.first)], RenamePlan(pattern=pattern))[0]
+                self.assertIn("without path separators", result.error)
+
     def test_preview_reports_invalid_pattern_empty_name_and_regex_per_file(self):
         cases = [
             (RenamePlan(pattern="{missing}"), "Invalid pattern"),

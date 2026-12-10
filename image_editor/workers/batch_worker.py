@@ -151,6 +151,14 @@ def _save_image(image, out_path: Path, jpeg_quality: int, metadata: image_ops.Im
 def _resolve_out_path(job: BatchFileJob, settings: BatchSettings) -> Path:
     src = Path(job.src_path)
     name = job.new_name if (settings.do_rename and job.new_name) else src.name
+    if (
+        not name
+        or name in (".", "..")
+        or chr(0) in name
+        or "/" in name
+        or "\\" in name
+    ):
+        raise ValueError("Batch rename must produce a filename without path separators")
 
     if settings.do_convert_resize and settings.target_format and not job.is_video:
         name = Path(name).stem + settings.target_format
@@ -183,7 +191,10 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
     if not src.exists():
         return BatchLogEntry(job.src_path, error="Source file no longer exists")
 
-    out_path = _resolve_out_path(job, settings)
+    try:
+        out_path = _resolve_out_path(job, settings)
+    except ValueError as exc:
+        return BatchLogEntry(job.src_path, mode="error", error=str(exc))
     entry = BatchLogEntry(job.src_path, str(out_path))
 
     try:
