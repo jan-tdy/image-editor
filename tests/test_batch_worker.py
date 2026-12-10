@@ -93,6 +93,18 @@ class BatchWorkerTests(unittest.TestCase):
         self.assertTrue(source.exists())
         self.assertFalse(target.exists())
 
+    def test_rename_rejects_path_separators_without_moving_source(self):
+        source = self.make_image()
+        outside = self.folder.parent / "outside.png"
+        entry = process_one(
+            BatchFileJob(str(source), new_name="../outside.png"),
+            BatchSettings(do_rename=True),
+        )
+        self.assertEqual(entry.mode, "error")
+        self.assertIn("without path separators", entry.error)
+        self.assertTrue(source.exists())
+        self.assertFalse(outside.exists())
+
     def test_rename_refuses_to_replace_existing_file(self):
         source = self.make_image()
         target = self.make_image("occupied.png", color=(1, 2, 3, 255))
