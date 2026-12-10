@@ -75,7 +75,7 @@ class RenameOpsTests(unittest.TestCase):
             "sub/{name}{ext}",
             r"C:\\x_{name}{ext}",
             "/abs_{name}{ext}",
-            "{name}\\x00{ext}",
+            "{name}" + chr(0) + "{ext}",
             ".",
             "..",
         ):
