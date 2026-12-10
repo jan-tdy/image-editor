@@ -387,7 +387,11 @@ class BatchDialog(QDialog):
         self._refresh_preview()
 
     def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
-        if item.column() == 0:
+        if (
+            item.column() == 0
+            and self.table.item(item.row(), 1) is not None
+            and self.table.item(item.row(), 2) is not None
+        ):
             self._refresh_preview()
 
     def _browse_output_folder(self) -> None:
