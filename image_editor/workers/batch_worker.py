@@ -154,7 +154,9 @@ def _resolve_out_path(job: BatchFileJob, settings: BatchSettings) -> Path:
     if (
         not name
         or name in (".", "..")
-        or any(separator in name for separator in ("/", "\\", "\\x00"))
+            or chr(0) in name
+            or "/" in name
+            or "\\" in name
     ):
         raise ValueError("Batch rename must produce a filename without path separators")
 
