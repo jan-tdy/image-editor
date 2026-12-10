@@ -107,7 +107,9 @@ def preview_names(paths: list[str], plan: RenamePlan) -> list[RenameResult]:
             continue
         if (
             new_name in (".", "..")
-            or any(separator in new_name for separator in ("/", "\\", "\\x00"))
+            or chr(0) in new_name
+            or "/" in new_name
+            or "\\" in new_name
         ):
             results.append(
                 RenameResult(path, p.name, error="Pattern must produce a filename without path separators")
