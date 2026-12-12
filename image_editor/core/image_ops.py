@@ -317,7 +317,7 @@ def atomic_save_image(image: Image.Image, out_path: str | Path, **save_kwargs) -
 
     while True:
         temp_path = target_path.with_name(
-            f".{target_path.stem}.tmp-{uuid.uuid4().hex}{out_path.suffix}"
+            f".tmp-{uuid.uuid4().hex}{out_path.suffix}"
         )
         try:
             # Exclusive creation avoids races; the normal 0o666 mode is
@@ -334,4 +334,8 @@ def atomic_save_image(image: Image.Image, out_path: str | Path, **save_kwargs) -
         image.save(temp_path, **save_kwargs)
         os.replace(temp_path, target_path)
     finally:
-        temp_path.unlink(missing_ok=True)
+        try:
+            temp_path.unlink(missing_ok=True)
+        except PermissionError:
+            os.chmod(temp_path, stat.S_IWRITE)
+            temp_path.unlink(missing_ok=True)
