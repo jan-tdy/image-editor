@@ -194,7 +194,8 @@ class ImageDocument:
         ext = Path(target).suffix.lower()
 
         if self.is_animated and ext == ".gif":
-            self.frames[0].save(
+            image_ops.atomic_save_image(
+                self.frames[0],
                 target,
                 format="GIF",
                 save_all=True,
@@ -223,7 +224,7 @@ class ImageDocument:
                 self.metadata if self.keep_metadata else None, ext, image.size
             )
         )
-        image.save(target, **save_kwargs)
+        image_ops.atomic_save_image(image, target, **save_kwargs)
         self.path = target
         self.dirty = False
         return target

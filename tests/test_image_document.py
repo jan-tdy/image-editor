@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image, ImageSequence
 
@@ -226,6 +227,48 @@ class AnimatedGifDocumentTests(unittest.TestCase):
         self.assertEqual(document.size, (4, 2))
         self.assertEqual(document.frame_count, 3)
         self.assertEqual(document.base_image.getpixel((0, 0))[:3], (255, 0, 0))
+
+    def test_save_failure_preserves_original_file_and_cleans_up_temp_file(self):
+        still_path = Path(self.tempdir.name) / "still.png"
+        Image.new("RGB", (3, 2), (80, 40, 20)).save(still_path)
+        original_bytes = still_path.read_bytes()
+        document = ImageDocument(str(still_path))
+        document.rotate90()
+
+        def failing_save(img_self, fp, *args, **kwargs):
+            Path(fp).write_bytes(b"partial-corrupt")
+            raise OSError("disk full")
+
+        with patch.object(Image.Image, "save", failing_save):
+            with self.assertRaises(OSError):
+                document.save()
+
+        self.assertEqual(still_path.read_bytes(), original_bytes)
+        self.assertTrue(document.dirty)
+        self.assertEqual(
+            sorted(p.name for p in Path(self.tempdir.name).iterdir()),
+            ["anim.gif", "still.png"],
+        )
+
+    def test_animated_gif_save_failure_preserves_original_file_and_cleans_up_temp_file(self):
+        original_bytes = self.path.read_bytes()
+        document = ImageDocument(str(self.path))
+        document.rotate90()
+
+        def failing_save(img_self, fp, *args, **kwargs):
+            Path(fp).write_bytes(b"partial-gif")
+            raise OSError("disk full")
+
+        with patch.object(Image.Image, "save", failing_save):
+            with self.assertRaises(OSError):
+                document.save()
+
+        self.assertEqual(self.path.read_bytes(), original_bytes)
+        self.assertTrue(document.dirty)
+        self.assertEqual(
+            [p.name for p in Path(self.tempdir.name).iterdir()],
+            ["anim.gif"],
+        )
 
 
 if __name__ == "__main__":
