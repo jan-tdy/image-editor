@@ -376,10 +376,23 @@ class BatchDialog(QDialog):
 
     def _set_all_checked(self, checked: bool) -> None:
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item:
-                item.setCheckState(state)
+        self.table.blockSignals(True)
+        try:
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 0)
+                if item:
+                    item.setCheckState(state)
+        finally:
+            self.table.blockSignals(False)
+        self._refresh_preview()
+
+    def _on_table_item_changed(self, item: QTableWidgetItem) -> None:
+        if (
+            item.column() == 0
+            and self.table.item(item.row(), 1) is not None
+            and self.table.item(item.row(), 2) is not None
+        ):
+            self._refresh_preview()
 
     def _browse_output_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Select Output Folder")
@@ -440,18 +453,30 @@ class BatchDialog(QDialog):
         return conflict_sources
 
     def _refresh_preview(self) -> None:
-        paths = [self._row_path(r) for r in range(self.table.rowCount())]
-        if not paths:
+        checked_rows = [
+            row for row in range(self.table.rowCount()) if self._row_is_checked(row)
+        ]
+        if not self.table.rowCount():
             return
 
         settings = self._build_settings()
+        paths = [self._row_path(row) for row in checked_rows]
         jobs, results = self._planned_jobs(paths, settings)
         conflict_sources = self._conflicting_sources(jobs, settings)
 
-        for row, (job, result) in enumerate(zip(jobs, results)):
+        result_by_row = {
+            row: (job, result) for row, job, result in zip(checked_rows, jobs, results)
+        }
+        for row in range(self.table.rowCount()):
             item = self.table.item(row, 2)
             if item is None:
                 continue
+            if row not in result_by_row:
+                item.setText(Path(self._row_path(row)).name)
+                item.setForeground(Qt.GlobalColor.black)
+                continue
+
+            job, result = result_by_row[row]
             if result.error:
                 item.setText(f"⚠ {result.error}")
                 item.setForeground(Qt.GlobalColor.red)

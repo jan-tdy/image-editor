@@ -7,6 +7,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 from image_editor.dialogs.batch_dialog import BatchDialog
@@ -94,6 +95,24 @@ class BatchDialogConflictTests(unittest.TestCase):
         self.assertIsNotNone(jobs)
         self.assertEqual(len(jobs), 2)
         self.assertEqual(_FakeMessageBox.warning_calls, [])
+
+    def test_preview_matches_jobs_after_unchecking_a_row(self):
+        first = self.make_image("a.jpg")
+        excluded = self.make_image("b.jpg")
+        last = self.make_image("c.jpg")
+        dialog = self.make_dialog([first, excluded, last])
+
+        dialog.rename_group.setChecked(True)
+        dialog.pattern_edit.setText("img_{n}{ext}")
+        dialog.table.item(1, 0).setCheckState(Qt.CheckState.Unchecked)
+
+        settings = dialog._build_settings()
+        jobs = dialog._build_jobs(settings)
+        self.assertEqual([job.src_path for job in jobs], [str(first), str(last)])
+        self.assertEqual(dialog.table.item(0, 2).text(), jobs[0].new_name)
+        self.assertEqual(dialog.table.item(1, 2).text(), "b.jpg")
+        self.assertEqual(dialog.table.item(2, 2).text(), jobs[1].new_name)
+        self.assertEqual([job.new_name for job in jobs], ["img_001.jpg", "img_002.jpg"])
 
     def test_build_jobs_blocks_writing_into_a_pre_existing_output_file(self):
         png = self.make_image("sunset.png")
