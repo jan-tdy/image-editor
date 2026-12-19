@@ -10,6 +10,7 @@ from image_editor.core.rename_ops import (
     apply_find_replace,
     find_conflicts,
     preview_names,
+    validate_new_name,
 )
 
 
@@ -80,6 +81,25 @@ class RenameOpsTests(unittest.TestCase):
                 result = preview_names([str(self.first)], plan)[0]
                 self.assertIn(message, result.error)
                 self.assertEqual(result.new_name, self.first.name)
+
+    def test_preview_rejects_path_separators_and_traversal(self):
+        patterns = ["../{name}", "sub/{name}", "sub\\{name}", "/abs/{name}",
+                    "C:\\x\\{name}", "C:{name}", "..", "{name}/../x"]
+        for pattern in patterns:
+            with self.subTest(pattern=pattern):
+                result = preview_names([str(self.first)], RenamePlan(pattern=pattern))[0]
+                self.assertIn("Invalid name", result.error)
+                self.assertEqual(result.new_name, self.first.name)
+
+    def test_preview_rejects_separator_introduced_by_find_replace(self):
+        plan = RenamePlan(pattern="{name}{ext}", find="Summer", replace="../x")
+        result = preview_names([str(self.first)], plan)[0]
+        self.assertIn("Invalid name", result.error)
+
+    def test_validate_new_name_allows_plain_names(self):
+        for name in ("a.jpg", "a..b.jpg", "my photo (1).png", ".hidden"):
+            with self.subTest(name=name):
+                self.assertIsNone(validate_new_name(name))
 
     def test_find_conflicts_detects_duplicate_targets(self):
         results = [
