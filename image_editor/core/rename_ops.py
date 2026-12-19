@@ -68,6 +68,23 @@ def apply_find_replace(text: str, find: str, replace: str, use_regex: bool) -> s
     return text.replace(find, replace)
 
 
+def validate_new_name(name: str) -> str | None:
+    """Return an error message if ``name`` is not a bare filename, else None.
+
+    Rejects path separators, parent-directory references, absolute paths and
+    NUL bytes so a pattern can never move a file out of its folder.
+    """
+    if "\x00" in name:
+        return "Invalid name: contains a NUL character"
+    if "/" in name or "\\" in name:
+        return "Invalid name: path separators (/ or \\) are not allowed"
+    if re.match(r"^[A-Za-z]:", name):
+        return "Invalid name: absolute paths are not allowed"
+    if name.strip() in (".", ".."):
+        return "Invalid name: '.' and '..' are not allowed"
+    return None
+
+
 def preview_names(paths: list[str], plan: RenamePlan) -> list[RenameResult]:
     """Compute the new filename for each path without touching the disk."""
     results: list[RenameResult] = []
@@ -104,6 +121,10 @@ def preview_names(paths: list[str], plan: RenamePlan) -> list[RenameResult]:
 
         if not new_name.strip():
             results.append(RenameResult(path, p.name, error="Pattern produced an empty name"))
+            continue
+        name_error = validate_new_name(new_name)
+        if name_error:
+            results.append(RenameResult(path, p.name, error=name_error))
             continue
         if not Path(new_name).suffix:
             new_name += p.suffix
