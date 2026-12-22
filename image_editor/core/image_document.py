@@ -55,6 +55,11 @@ class Adjustments:
         return self == Adjustments()
 
 
+# Extensions whose animation survives a save (Pillow writes GIF, animated
+# WebP and APNG with save_all/append_images).
+ANIMATED_SAVE_FORMATS = {".gif": "GIF", ".webp": "WEBP", ".png": "PNG"}
+
+
 class ImageDocument:
     def __init__(self, path: str | None = None):
         self.path: str | None = None
@@ -193,17 +198,19 @@ class ImageDocument:
         self.commit_adjustments()
         ext = Path(target).suffix.lower()
 
-        if self.is_animated and ext == ".gif":
-            image_ops.atomic_save_image(
-                self.frames[0],
-                target,
-                format="GIF",
-                save_all=True,
-                append_images=self.frames[1:],
-                duration=self.frame_durations,
-                disposal=self.frame_disposal,
-                loop=self.loop_count,
-            )
+        if self.is_animated and ext in ANIMATED_SAVE_FORMATS:
+            fmt = ANIMATED_SAVE_FORMATS[ext]
+            kwargs: dict = {
+                "save_all": True,
+                "append_images": self.frames[1:],
+                "duration": self.frame_durations,
+                "loop": self.loop_count,
+            }
+            if fmt == "GIF":
+                kwargs["disposal"] = self.frame_disposal
+            elif fmt == "WEBP":
+                kwargs["lossless"] = True
+            image_ops.atomic_save_image(self.frames[0], target, format=fmt, **kwargs)
             self.path = target
             self.dirty = False
             return target
