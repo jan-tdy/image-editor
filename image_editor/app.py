@@ -35,7 +35,7 @@ from PyQt6.QtWidgets import (
 
 from .constants import APP_NAME, APP_ORG, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from .core.convert import pil_to_qpixmap
-from .core.image_document import ImageDocument
+from .core.image_document import ANIMATED_SAVE_FORMATS, ImageDocument
 from .core.image_ops import load_with_orientation
 from .dialogs.autostack_dialog import AutoStackDialog
 from .dialogs.batch_dialog import BatchDialog
@@ -1052,7 +1052,7 @@ class MainWindow(QMainWindow):
         self.adjustments_panel.set_values(brightness=0, contrast=0, saturation=0, red=0, green=0, blue=0)
 
     def _save_message(self, path: str, was_animated: bool) -> str:
-        if was_animated and Path(path).suffix.lower() != ".gif":
+        if was_animated and Path(path).suffix.lower() not in ANIMATED_SAVE_FORMATS:
             return f"Saved current frame only (animation not preserved) to {path}"
         return f"Saved {path}"
 

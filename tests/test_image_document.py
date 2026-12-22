@@ -209,16 +209,37 @@ class AnimatedGifDocumentTests(unittest.TestCase):
             self.assertEqual(durations, [50, 70, 100])
         self.assertFalse(document.dirty)
 
-    def test_save_as_png_exports_only_the_current_frame(self):
+    def test_save_as_webp_and_png_preserve_animation(self):
+        for ext in (".webp", ".png"):
+            with self.subTest(ext=ext):
+                document = ImageDocument(str(self.path))
+                document.rotate90()
+                out_path = Path(self.tempdir.name) / f"out{ext}"
+
+                document.save(str(out_path))
+
+                with Image.open(out_path) as saved:
+                    self.assertTrue(saved.is_animated)
+                    self.assertEqual(saved.n_frames, 3)
+                    colors = [
+                        frame.convert("RGB").getpixel((0, 0))
+                        for frame in ImageSequence.Iterator(saved)
+                    ]
+                self.assertEqual(colors, [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+                self.assertFalse(document.dirty)
+
+    def test_save_as_jpeg_exports_only_the_current_frame(self):
         document = ImageDocument(str(self.path))
         document.set_current_frame(1)
-        out_path = Path(self.tempdir.name) / "frame.png"
+        out_path = Path(self.tempdir.name) / "frame.jpg"
 
         document.save(str(out_path))
 
         with Image.open(out_path) as saved:
             self.assertFalse(getattr(saved, "is_animated", False))
-            self.assertEqual(saved.convert("RGB").getpixel((0, 0)), (0, 255, 0))
+            r, g, b = saved.convert("RGB").getpixel((0, 0))
+            self.assertGreater(g, 200)
+            self.assertLess(r, 60)
 
     def test_revert_to_original_restores_all_frames(self):
         document = ImageDocument(str(self.path))
