@@ -97,6 +97,171 @@ class BatchJournalTests(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertTrue(journal.exists())
 
+    def test_undo_keeps_a_new_import_and_can_be_retried(self):
+        for mode in ("renamed", "renamed_and_edited", "overwritten"):
+            with self.subTest(mode=mode):
+                source = self.make_png("IMG_1.png")
+                original = source.read_bytes()
+                entry = process_one(
+                    BatchFileJob(str(source), new_name="trip.png"),
+                    BatchSettings(do_rename=mode != "overwritten", do_adjust=mode != "renamed", brightness=40),
+                )
+                self.assertEqual(entry.mode, mode)
+                journal = write_journal([entry], self.folder)
+                self.make_png(source.name, color=(20, 10, 90))
+                before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+
+                warnings = undo_journal(journal)
+                self.assertEqual(len(warnings), 1)
+                self.assertIn(source.name, warnings[0])
+                self.assertEqual({p.name: p.read_bytes() for p in self.folder.iterdir()}, before)
+
+                moved = source.with_name(f"{mode}.png")
+                source.rename(moved)
+                self.assertEqual(undo_journal(journal), [])
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(moved.read_bytes(), before[source.name])
+                self.assertFalse(journal.exists())
+
+    def test_retry_does_not_replay_a_completed_rename_chain(self):
+        settings = BatchSettings(do_rename=True)
+        a = self.make_png("a.png")
+        b = self.make_png("b.png", color=(10, 50, 40))
+        c = self.make_png("c.png", color=(40, 50, 10))
+        originals = {p: p.read_bytes() for p in (a, b, c)}
+        log = [
+            process_one(BatchFileJob(str(a), new_name="free.png"), settings),
+            process_one(BatchFileJob(str(b), new_name=a.name), settings),
+            process_one(BatchFileJob(str(c), new_name="last.png"), settings),
+        ]
+        journal = write_journal(log, self.folder)
+        self.make_png(c.name, color=(30, 30, 30))
+
+        self.assertEqual(len(undo_journal(journal)), 1)
+        self.assertEqual(read_journal(journal), [log[2]])
+        self.assertEqual(a.read_bytes(), originals[a])
+        self.assertEqual(b.read_bytes(), originals[b])
+
+        c.rename(self.folder / "new.png")
+        self.assertEqual(undo_journal(journal), [])
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+        self.assertFalse(journal.exists())
+
+    def test_old_journal_cannot_verify_an_in_place_edit(self):
+        source = self.make_png("photo.png")
+        backup = self.folder / "photo.png.bak"
+        backup.write_bytes(b"original contents")
+        entry = {"src_path": str(source), "backup_path": str(backup), "mode": "overwritten"}
+        journal = self.folder / "old.json"
+        journal.write_text(json.dumps({"version": 1, "entries": [entry]}), encoding="utf-8")
+        before = {p: p.read_bytes() for p in self.folder.iterdir()}
+
+        self.assertEqual(len(undo_journal(journal)), 1)
+        self.assertEqual({p: p.read_bytes() for p in self.folder.iterdir()}, before)
+        source.rename(self.folder / "keep.png")
+        self.assertEqual(undo_journal(journal), [])
+        self.assertEqual(source.read_bytes(), before[backup])
+
+    def test_retry_after_failed_cleanup_only_removes_the_edit(self):
+        from unittest.mock import patch
+
+        source = self.make_png("photo.png")
+        original = source.read_bytes()
+        entry = process_one(
+            BatchFileJob(str(source), new_name="trip.png"),
+            BatchSettings(do_rename=True, do_adjust=True, brightness=40),
+        )
+        journal = write_journal([entry], self.folder)
+        with patch.object(Path, "unlink", side_effect=PermissionError("in use")):
+            self.assertEqual(len(undo_journal(journal)), 1)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertTrue(Path(entry.out_path).exists())
+        self.assertEqual(undo_journal(journal), [])
+        self.assertFalse(Path(entry.out_path).exists())
+        self.assertEqual(source.read_bytes(), original)
+
+    def test_retry_saves_progress_after_a_failed_journal_write(self):
+        from unittest.mock import patch
+
+        source = self.make_png("photo.png")
+        original = source.read_bytes()
+        entry = process_one(
+            BatchFileJob(str(source), new_name="trip.png"),
+            BatchSettings(do_rename=True, do_adjust=True, brightness=40),
+        )
+        log = [entry]
+        journal = write_journal(log, self.folder)
+        with patch.object(Path, "unlink", side_effect=PermissionError("output in use")):
+            with patch("image_editor.workers.batch_journal._write_payload", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    undo_journal(journal, log)
+            self.assertEqual(entry.mode, "copied")
+            self.assertEqual(read_journal(journal)[0].mode, "renamed_and_edited")
+            self.assertEqual(len(undo_journal(journal, log)), 1)
+
+        self.assertEqual(read_journal(journal), log)
+        self.assertEqual(undo_journal(journal), [])
+        self.assertEqual(source.read_bytes(), original)
+        self.assertFalse(Path(entry.out_path).exists())
+
+    def test_undo_keeps_replacements_in_the_output_folder(self):
+        source = self.make_png("photo.png")
+        for kind in ("copy", "edit", "video"):
+            with self.subTest(kind=kind):
+                output = self.folder / kind
+                output.mkdir()
+                settings = BatchSettings(
+                    output_mode="folder", output_folder=str(output), do_adjust=kind == "edit", brightness=40,
+                )
+                entry = process_one(BatchFileJob(str(source), is_video=kind == "video"), settings)
+                self.assertEqual(entry.mode, "copied")
+                journal = write_journal([entry], output)
+                target = Path(entry.out_path)
+                generated = target.read_bytes()
+                target.write_bytes(b"later import")
+
+                self.assertEqual(len(undo_journal(journal)), 1)
+                self.assertEqual(target.read_bytes(), b"later import")
+                target.rename(output / "keep.png")
+                target.write_bytes(generated)
+                self.assertEqual(undo_journal(journal), [])
+                self.assertFalse(target.exists())
+                self.assertEqual((output / "keep.png").read_bytes(), b"later import")
+
+    def test_old_journal_leaves_an_unverified_copy_alone(self):
+        source = self.make_png("photo.png")
+        target = self.make_png("copy.png")
+        entry = {"src_path": str(source), "out_path": str(target), "mode": "copied"}
+        journal = self.folder / "old.json"
+        journal.write_text(json.dumps({"version": 1, "entries": [entry]}), encoding="utf-8")
+        before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+
+        self.assertEqual(len(undo_journal(journal)), 1)
+        self.assertEqual({p.name: p.read_bytes() for p in self.folder.iterdir()}, before)
+        target.rename(self.folder / "keep.png")
+        self.assertEqual(undo_journal(journal), [])
+        self.assertFalse(journal.exists())
+
+    def test_retry_keeps_a_new_photo_at_the_edited_name(self):
+        source = self.make_png("photo.png")
+        original = source.read_bytes()
+        entry = process_one(
+            BatchFileJob(str(source), new_name="trip.png"),
+            BatchSettings(do_rename=True, do_adjust=True, brightness=40),
+        )
+        journal = write_journal([entry], self.folder)
+        self.make_png(source.name, color=(20, 10, 90))
+        self.assertEqual(len(undo_journal(journal)), 1)
+        source.rename(self.folder / "keep.png")
+        new_photo = self.make_png("trip.png", color=(10, 90, 20))
+        imported = new_photo.read_bytes()
+
+        self.assertEqual(len(undo_journal(journal)), 1)
+        self.assertEqual(new_photo.read_bytes(), imported)
+        new_photo.rename(self.folder / "other.png")
+        self.assertEqual(undo_journal(journal), [])
+        self.assertEqual(source.read_bytes(), original)
+
     def test_reencoded_batch_output_keeps_metadata_unless_disabled(self):
         profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
         exif = Image.Exif()

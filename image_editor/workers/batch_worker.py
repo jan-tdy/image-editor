@@ -8,6 +8,7 @@ any step that overwrites or discards original bytes.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 from dataclasses import dataclass
@@ -74,6 +75,22 @@ class BatchLogEntry:
     mode: str = "noop"  # noop|copied|renamed|overwritten|renamed_and_edited|skipped_video|error
     backup_path: str | None = None
     error: str | None = None
+    output_sha256: str | None = None
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _record_output(entry: BatchLogEntry) -> None:
+    try:
+        entry.output_sha256 = _file_digest(Path(entry.out_path))
+    except OSError:
+        pass  # The output was saved, but undo will have to leave it in place.
 
 
 def _apply_pixel_ops(image, settings: BatchSettings):
@@ -161,25 +178,9 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
     entry = BatchLogEntry(job.src_path, str(out_path))
 
     try:
-        if job.is_video:
-            if out_path == src:
-                entry.mode = "noop"
-            elif settings.output_mode == "folder":
-                if out_path.exists():
-                    raise FileExistsError(f"{out_path} already exists")
-                shutil.copy2(src, out_path)
-                entry.mode = "copied"
-            else:
-                if out_path.exists():
-                    raise FileExistsError(f"{out_path} already exists")
-                os.rename(src, out_path)
-                entry.mode = "renamed"
-            return entry
-
-        pixel_changed = settings.needs_pixel_ops()
         rename_or_move = out_path != src
 
-        if not pixel_changed:
+        if job.is_video or not settings.needs_pixel_ops():
             if not rename_or_move:
                 entry.mode = "noop"
             elif settings.output_mode == "folder":
@@ -187,6 +188,7 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
                     raise FileExistsError(f"{out_path} already exists")
                 shutil.copy2(src, out_path)
                 entry.mode = "copied"
+                _record_output(entry)
             else:
                 if out_path.exists():
                     raise FileExistsError(f"{out_path} already exists")
@@ -203,6 +205,7 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
                 raise FileExistsError(f"{out_path} already exists")
             _save_image(image, out_path, settings.jpeg_quality, save_meta)
             entry.mode = "copied"
+            _record_output(entry)
             return entry
 
         if not rename_or_move:
@@ -231,6 +234,8 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
             else:
                 os.remove(src)
             entry.mode = "renamed_and_edited"
+        if entry.backup_path:
+            _record_output(entry)
         return entry
     except Exception as exc:  # noqa: BLE001 - surfaced per-file to the user
         entry.error = str(exc)
@@ -259,37 +264,69 @@ class BatchWorker(QThread):
         self.finishedBatch.emit(log)
 
 
+def _restore_name(path: Path, src: Path) -> None:
+    # A POSIX rename would replace a file that arrived after the check.
+    # Reserve the name just as we do for a .bak, including on FAT volumes.
+    with src.open("xb"):
+        pass
+    try:
+        os.replace(path, src)
+    except OSError:
+        src.unlink(missing_ok=True)
+        raise
+
+
+def _matches_output(path: Path, entry: BatchLogEntry) -> bool:
+    return entry.output_sha256 is not None and not path.is_symlink() and _file_digest(path) == entry.output_sha256
+
+
+def _undo_entry(entry: BatchLogEntry) -> str | None:
+    src = Path(entry.src_path)
+    out = Path(entry.out_path) if entry.out_path else None
+    backup = Path(entry.backup_path) if entry.backup_path else None
+
+    if entry.mode == "renamed_and_edited" and not backup:
+        return "no backup available, original could not be restored"
+    if entry.mode in ("renamed", "renamed_and_edited") and os.path.lexists(src):
+        return "original path already exists. Move it aside and retry"
+
+    if entry.mode == "renamed":
+        if out:
+            _restore_name(out, src)
+    elif entry.mode == "overwritten":
+        if not backup or not backup.exists():
+            return "no backup available, edit could not be undone"
+        if not os.path.lexists(src):
+            _restore_name(backup, src)
+        elif not _matches_output(src, entry):
+            return "cannot verify the current file is the batch output. Move it aside and retry"
+        else:
+            os.replace(backup, src)
+    elif entry.mode in ("renamed_and_edited", "copied"):
+        if out and not os.path.lexists(out):
+            out = None
+        if out and not _matches_output(out, entry):
+            return f"cannot verify the batch output at {out.name}. Move it aside and retry"
+        if entry.mode == "renamed_and_edited" and backup:
+            _restore_name(backup, src)
+            # If removing the edit fails, a retry only needs to remove it.
+            entry.mode = "copied"
+        if out and out != src:
+            out.unlink(missing_ok=True)
+    return None
+
+
 def undo_batch(log: list[BatchLogEntry]) -> list[str]:
-    """Best-effort reversal of a completed batch run. Returns warning strings
-    for any entry that could not be fully restored (only possible when the
-    user disabled backups for a destructive step)."""
+    """Undo in reverse order. Keep only unfinished entries in the log for a retry."""
     warnings: list[str] = []
+    remaining: list[BatchLogEntry] = []
     for entry in reversed(log):
         try:
-            if entry.mode in ("noop", "error"):
-                continue
-            src = Path(entry.src_path)
-            out_path = Path(entry.out_path) if entry.out_path else None
-            backup = Path(entry.backup_path) if entry.backup_path else None
-
-            if entry.mode == "copied":
-                if out_path and out_path.exists() and out_path != src:
-                    out_path.unlink()
-            elif entry.mode == "renamed":
-                if out_path and out_path.exists():
-                    os.rename(out_path, src)
-            elif entry.mode == "overwritten":
-                if backup and backup.exists():
-                    shutil.move(str(backup), src)
-                else:
-                    warnings.append(f"{src.name}: no backup available, edit could not be undone")
-            elif entry.mode == "renamed_and_edited":
-                if out_path and out_path.exists():
-                    out_path.unlink()
-                if backup and backup.exists():
-                    os.rename(backup, src)
-                else:
-                    warnings.append(f"{src.name}: no backup available, original could not be restored")
+            warning = _undo_entry(entry)
         except OSError as exc:
-            warnings.append(f"{Path(entry.src_path).name}: undo failed ({exc})")
+            warning = f"undo failed ({exc})"
+        if warning:
+            warnings.append(f"{Path(entry.src_path).name}: {warning}")
+            remaining.append(entry)
+    log[:] = reversed(remaining)
     return warnings

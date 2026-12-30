@@ -36,6 +36,7 @@ from ..widgets.adjustments_panel import AdjustSlider
 from ..workers.batch_journal import (
     has_undoable_entries,
     journal_directory,
+    undo_journal,
     write_journal,
 )
 from ..workers.batch_worker import (
@@ -598,20 +599,25 @@ class BatchDialog(QDialog):
         self.btn_undo.setEnabled(self.last_run_changed_files)
 
     def _undo_last_run(self) -> None:
-        if not self._last_log:
+        if self._last_log is None:
             return
         if QMessageBox.question(self, "Undo Batch", "Revert the changes made by the last batch run?") != QMessageBox.StandardButton.Yes:
             return
-        warnings = undo_batch(self._last_log)
-        if not warnings and self.last_journal_path is not None:
-            self.last_journal_path.unlink(missing_ok=True)
-            self.last_journal_path = None
-        self.btn_undo.setEnabled(False)
-        self._last_log = None
+        try:
+            if self.last_journal_path and self.last_journal_path.exists():
+                warnings = undo_journal(self.last_journal_path, self._last_log)
+            else:
+                warnings = undo_batch(self._last_log)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Undo Batch", f"Could not update the undo journal: {exc}")
+            return
         if warnings:
             QMessageBox.warning(self, "Undo Batch", "Undo finished with warnings:\n" + "\n".join(warnings))
-        else:
-            QMessageBox.information(self, "Undo Batch", "Batch changes reverted.")
+            return
+        self.last_journal_path = None
+        self.btn_undo.setEnabled(False)
+        self._last_log = None
+        QMessageBox.information(self, "Undo Batch", "Batch changes reverted.")
 
     def closeEvent(self, event) -> None:
         if self._worker is not None and self._worker.isRunning():
