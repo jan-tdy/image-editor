@@ -48,21 +48,28 @@ def write_journal(log: list[BatchLogEntry], directory: Path) -> Path:
         "created": now.isoformat(timespec="seconds"),
         "entries": [asdict(entry) for entry in log],
     }
+    _write_payload(path, payload)
+    return path
+
+
+def _write_payload(path: Path, payload: dict) -> None:
     # Write to a temp file and rename, so a crash never leaves half a journal.
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     os.replace(tmp, path)
-    return path
 
 
-def read_journal(path: Path) -> list[BatchLogEntry]:
-    """Load the entries of a journal. Raises ``ValueError`` if it is not one."""
+def _read_payload(path: Path) -> dict:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Not a valid batch journal: {exc}") from exc
     if not isinstance(data, dict) or data.get("version") != JOURNAL_VERSION:
         raise ValueError("Unsupported batch journal version")
+    return data
+
+
+def _entries(data: dict) -> list[BatchLogEntry]:
     raw_entries = data.get("entries")
     if not isinstance(raw_entries, list):
         raise ValueError("Batch journal has no entries list")
@@ -76,14 +83,26 @@ def read_journal(path: Path) -> list[BatchLogEntry]:
     return entries
 
 
-def undo_journal(path: Path) -> list[str]:
+def read_journal(path: Path) -> list[BatchLogEntry]:
+    """Load the entries of a journal. Raises ``ValueError`` if it is not one."""
+    return _entries(_read_payload(path))
+
+
+def undo_journal(path: Path, log: list[BatchLogEntry] | None = None) -> list[str]:
     """Revert the batch recorded in ``path``.
 
-    The journal is deleted only when the undo finished without warnings, so a
-    partial failure can still be retried. Returns the warnings from undo_batch.
+    Use the dialog's in-memory log if supplied. After a partial undo, retrying
+    the same journal must not touch any file already restored.
     """
     path = Path(path)
-    warnings = undo_batch(read_journal(path))
+    payload = _read_payload(path)
+    if log is None:
+        log = _entries(payload)
+    modes = [entry.mode for entry in log]
+    warnings = undo_batch(log)
     if not warnings:
         path.unlink(missing_ok=True)
+    elif modes != [entry.mode for entry in log]:
+        payload["entries"] = [asdict(entry) for entry in log]
+        _write_payload(path, payload)
     return warnings

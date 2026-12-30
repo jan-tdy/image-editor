@@ -21,4 +21,5 @@ The same brightness / contrast / saturation / RGB sliders as the editor, plus 90
 - **Overwrite / rename in place**, or write into a separate folder (non-destructive). Overwriting keeps `.bak` backups by default, so a run can be undone with **Undo Last Run**.
 - Re-encoded files keep EXIF and the ICC profile unless you untick *Keep EXIF metadata and ICC colour profile*; renamed or copied files are never touched.
 - Every run that changed files writes a hidden `.image-editor-batch-<timestamp>.json` **undo journal** next to its outputs. **Tools → Undo Last Batch** reverts the latest run from it, even after a restart. The journal is removed once the undo completes without warnings.
+- If another photo now has the original name, undo leaves it in place. Move it aside and retry. The journal keeps only unfinished steps. For older batches, you may also need to move the edited photo aside because the journal cannot identify it.
 - Runs on a background thread with a progress bar and per-file log, and can be cancelled.
