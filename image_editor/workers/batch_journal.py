@@ -98,11 +98,11 @@ def undo_journal(path: Path, log: list[BatchLogEntry] | None = None) -> list[str
     payload = _read_payload(path)
     if log is None:
         log = _entries(payload)
-    modes = [entry.mode for entry in log]
     warnings = undo_batch(log)
     if not warnings:
         path.unlink(missing_ok=True)
-    elif modes != [entry.mode for entry in log]:
+    elif log != _entries(payload):
+        # A previous write may have failed after the dialog updated its log.
         payload["entries"] = [asdict(entry) for entry in log]
         _write_payload(path, payload)
     return warnings

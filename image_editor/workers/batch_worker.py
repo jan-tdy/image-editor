@@ -86,6 +86,13 @@ def _file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _record_output(entry: BatchLogEntry) -> None:
+    try:
+        entry.output_sha256 = _file_digest(Path(entry.out_path))
+    except OSError:
+        pass  # The output was saved, but undo will have to leave it in place.
+
+
 def _apply_pixel_ops(image, settings: BatchSettings):
     if settings.do_rotate and settings.rotate_degrees:
         for _ in range((settings.rotate_degrees // 90) % 4):
@@ -171,25 +178,9 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
     entry = BatchLogEntry(job.src_path, str(out_path))
 
     try:
-        if job.is_video:
-            if out_path == src:
-                entry.mode = "noop"
-            elif settings.output_mode == "folder":
-                if out_path.exists():
-                    raise FileExistsError(f"{out_path} already exists")
-                shutil.copy2(src, out_path)
-                entry.mode = "copied"
-            else:
-                if out_path.exists():
-                    raise FileExistsError(f"{out_path} already exists")
-                os.rename(src, out_path)
-                entry.mode = "renamed"
-            return entry
-
-        pixel_changed = settings.needs_pixel_ops()
         rename_or_move = out_path != src
 
-        if not pixel_changed:
+        if job.is_video or not settings.needs_pixel_ops():
             if not rename_or_move:
                 entry.mode = "noop"
             elif settings.output_mode == "folder":
@@ -197,6 +188,7 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
                     raise FileExistsError(f"{out_path} already exists")
                 shutil.copy2(src, out_path)
                 entry.mode = "copied"
+                _record_output(entry)
             else:
                 if out_path.exists():
                     raise FileExistsError(f"{out_path} already exists")
@@ -213,6 +205,7 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
                 raise FileExistsError(f"{out_path} already exists")
             _save_image(image, out_path, settings.jpeg_quality, save_meta)
             entry.mode = "copied"
+            _record_output(entry)
             return entry
 
         if not rename_or_move:
@@ -242,11 +235,7 @@ def process_one(job: BatchFileJob, settings: BatchSettings) -> BatchLogEntry:
                 os.remove(src)
             entry.mode = "renamed_and_edited"
         if entry.backup_path:
-            # Undo can run after a restart, when another photo may have the same name.
-            try:
-                entry.output_sha256 = _file_digest(out_path)
-            except OSError:
-                pass  # The edit succeeded, but its contents cannot be verified later.
+            _record_output(entry)
         return entry
     except Exception as exc:  # noqa: BLE001 - surfaced per-file to the user
         entry.error = str(exc)
@@ -296,9 +285,9 @@ def _undo_entry(entry: BatchLogEntry) -> str | None:
     out = Path(entry.out_path) if entry.out_path else None
     backup = Path(entry.backup_path) if entry.backup_path else None
 
+    if entry.mode == "renamed_and_edited" and not backup:
+        return "no backup available, original could not be restored"
     if entry.mode in ("renamed", "renamed_and_edited") and os.path.lexists(src):
-        if entry.mode == "renamed_and_edited" and not backup:
-            return "original path already exists and no backup is available"
         return "original path already exists. Move it aside and retry"
 
     if entry.mode == "renamed":
@@ -314,7 +303,9 @@ def _undo_entry(entry: BatchLogEntry) -> str | None:
         else:
             os.replace(backup, src)
     elif entry.mode in ("renamed_and_edited", "copied"):
-        if backup and out and os.path.lexists(out) and not _matches_output(out, entry):
+        if out and not os.path.lexists(out):
+            out = None
+        if out and not _matches_output(out, entry):
             return f"cannot verify the batch output at {out.name}. Move it aside and retry"
         if entry.mode == "renamed_and_edited" and backup:
             _restore_name(backup, src)
@@ -322,8 +313,6 @@ def _undo_entry(entry: BatchLogEntry) -> str | None:
             entry.mode = "copied"
         if out and out != src:
             out.unlink(missing_ok=True)
-        if entry.mode == "renamed_and_edited":
-            return "no backup available, original could not be restored"
     return None
 
 

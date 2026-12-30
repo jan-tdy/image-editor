@@ -65,6 +65,26 @@ class BatchDialogJournalTests(unittest.TestCase):
         self.assertIsNone(self.dialog.last_journal_path)
         self.assertFalse(self.dialog.btn_undo.isEnabled())
 
+    def test_undo_retries_journal_removal_after_restoring_the_photo(self):
+        from unittest.mock import patch
+        from PyQt6.QtWidgets import QMessageBox
+
+        source, _ = self.run_batch_to_dialog(BatchSettings(do_adjust=True, brightness=20))
+        journal = self.dialog.last_journal_path
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes), \
+                patch.object(QMessageBox, "warning"), patch.object(QMessageBox, "information"):
+            with patch.object(Path, "unlink", side_effect=PermissionError("in use")):
+                self.dialog._undo_last_run()
+            self.assertTrue(journal.exists())
+            self.assertTrue(self.dialog.btn_undo.isEnabled())
+            source.write_bytes(b"later import")
+            self.dialog._undo_last_run()
+
+        self.assertEqual(source.read_bytes(), b"later import")
+        self.assertFalse(journal.exists())
+        self.assertIsNone(self.dialog.last_journal_path)
+        self.assertFalse(self.dialog.btn_undo.isEnabled())
+
     def test_undo_stays_available_after_a_conflict(self):
         from unittest.mock import patch
         from PyQt6.QtWidgets import QMessageBox

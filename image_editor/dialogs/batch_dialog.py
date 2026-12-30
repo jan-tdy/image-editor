@@ -599,7 +599,7 @@ class BatchDialog(QDialog):
         self.btn_undo.setEnabled(self.last_run_changed_files)
 
     def _undo_last_run(self) -> None:
-        if not self._last_log:
+        if self._last_log is None:
             return
         if QMessageBox.question(self, "Undo Batch", "Revert the changes made by the last batch run?") != QMessageBox.StandardButton.Yes:
             return

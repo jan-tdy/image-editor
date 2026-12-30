@@ -6,7 +6,6 @@ from PIL import Image
 
 from image_editor.workers.batch_worker import (
     BatchFileJob,
-    BatchLogEntry,
     BatchSettings,
     _apply_pixel_ops,
     _resolve_out_path,
@@ -236,14 +235,23 @@ class BatchWorkerTests(unittest.TestCase):
         self.assertEqual(entry.src_path, str(missing))
 
     def test_undo_without_backup_warns_for_renamed_edit(self):
-        source = self.folder / "original.png"
-        output = self.folder / "edited.png"
-        output.write_bytes(b"edited")
-        entry = BatchLogEntry(str(source), str(output), mode="renamed_and_edited")
-        warnings = undo_batch([entry])
-        self.assertFalse(output.exists())
+        source = self.make_image()
+        entry = process_one(
+            BatchFileJob(str(source), new_name="edited.png"),
+            BatchSettings(do_rename=True, flip_h=True, backup_before_overwrite=False),
+        )
+        self.assertFalse(source.exists())
+        output = Path(entry.out_path)
+        edited = output.read_bytes()
+        log = [entry]
+        warnings = undo_batch(log)
         self.assertEqual(len(warnings), 1)
         self.assertIn("original could not be restored", warnings[0])
+        self.assertEqual(output.read_bytes(), edited)
+        output.write_bytes(b"later import")
+        self.assertEqual(len(undo_batch(log)), 1)
+        self.assertEqual(output.read_bytes(), b"later import")
+        self.assertEqual(log, [entry])
 
 
 if __name__ == "__main__":
