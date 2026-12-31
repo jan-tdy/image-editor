@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image, ImageSequence
 
 from image_editor.core.image_document import Adjustments, ImageDocument, MAX_UNDO_DEPTH
@@ -21,6 +22,64 @@ class ImageDocumentTests(unittest.TestCase):
         self.assertFalse(document.dirty)
         self.assertEqual(document.original.tobytes(), document.base_image.tobytes())
         self.assertEqual(document.adjustments, Adjustments())
+
+    def test_16_bit_grayscale_maps_the_full_range_without_clipping(self):
+        ramp = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+        for extension in ("png", "tiff"):
+            with self.subTest(extension=extension):
+                path = self.path.with_suffix("." + extension)
+                Image.fromarray(ramp).save(path)
+                document = ImageDocument(str(path))
+                self.assertEqual(document.base_image.mode, "RGB")
+                for band in document.base_image.split():
+                    np.testing.assert_array_equal(np.asarray(band), ramp >> 8)
+
+    def test_animated_16_bit_png_scales_each_frame_and_protects_the_source(self):
+        first = Image.fromarray(np.array([[0, 32768, 65535]], dtype=np.uint16))
+        # Build the animation in Pillow's native 16-bit PNG mode (I on older versions).
+        first.save(self.path)
+        with Image.open(self.path) as image:
+            first = image.copy()
+        second = first.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        first.save(self.path, save_all=True, append_images=[second], duration=100)
+        document = ImageDocument(str(self.path))
+        self.assertTrue(document.is_animated)
+        for frame, expected in zip(document.frames, ([0, 128, 255], [255, 128, 0])):
+            self.assertEqual(list(frame.getchannel("R").tobytes()), expected)
+        with self.assertRaisesRegex(ValueError, "Save As"):
+            document.save()
+
+    def test_signed_and_floating_point_grayscale_use_the_finite_range(self):
+        path = self.path.with_suffix(".tiff")
+        for dtype in (np.int32, np.float32):
+            with self.subTest(dtype=dtype):
+                Image.fromarray(np.array([[-500, 0, 500]], dtype=dtype)).save(path)
+                document = ImageDocument(str(path))
+                values = list(document.base_image.getchannel("R").tobytes())
+                self.assertEqual(values, [0, 127, 255])
+
+    def test_8_bit_edits_require_a_copy_of_a_high_depth_original(self):
+        Image.fromarray(np.array([[0, 65535]], dtype=np.uint16)).save(self.path)
+        original = self.path.read_bytes()
+        document = ImageDocument(str(self.path))
+        document.set_adjustments(brightness=-10)
+        for target in (None, str(self.path)):
+            with self.assertRaisesRegex(ValueError, "Save As"):
+                document.save(target)
+            self.assertEqual(self.path.read_bytes(), original)
+            self.assertTrue(document.dirty)
+            self.assertEqual(document.adjustments.brightness, -10)
+
+        copy = self.path.with_name("copy.png")
+        document.save(str(copy))
+        self.assertFalse(document.dirty)
+        with Image.open(copy) as saved:
+            self.assertEqual(saved.mode, "RGB")
+            self.assertEqual(saved.tobytes(), document.base_image.tobytes())
+        document.save()
+        with self.assertRaisesRegex(ValueError, "Save As"):
+            document.save(str(self.path))
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_edits_never_mutate_the_original_image(self):
         document = ImageDocument(str(self.path))

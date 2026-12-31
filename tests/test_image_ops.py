@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 from image_editor.core import image_ops
@@ -117,6 +118,19 @@ class ImageOpsTests(unittest.TestCase):
         rotated = image_ops.rotate_arbitrary(image, 45)
         self.assertGreater(rotated.width, image.width)
         self.assertEqual(rotated.getpixel((0, 0))[3], 0)
+
+    def test_thumbnail_scales_16_bit_grayscale_before_resizing(self):
+        ramp = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+        expected = Image.fromarray((ramp >> 8).astype(np.uint8))
+        expected.thumbnail((96, 96), Image.Resampling.LANCZOS)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("ramp.png", "ramp.tiff"):
+                with self.subTest(name=name):
+                    path = Path(tmp) / name
+                    Image.fromarray(ramp).save(path)
+                    thumb = image_ops.load_thumbnail(str(path), 96)
+                    self.assertEqual(thumb.size, expected.size)
+                    self.assertEqual(thumb.convert("RGB").tobytes(), expected.convert("RGB").tobytes())
 
     def test_load_with_orientation_applies_exif_rotation(self):
         with tempfile.TemporaryDirectory() as tmp:

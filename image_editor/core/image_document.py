@@ -9,6 +9,7 @@ giving rotate/crop/flip/apply-adjustments their own undo steps.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -63,6 +64,7 @@ ANIMATED_SAVE_FORMATS = {".gif": "GIF", ".webp": "WEBP", ".png": "PNG"}
 class ImageDocument:
     def __init__(self, path: str | None = None):
         self.path: str | None = None
+        self._high_depth_source: os.stat_result | None = None
         self.original: Image.Image | None = None
         self.base_image: Image.Image | None = None
         self.adjustments = Adjustments()
@@ -104,6 +106,9 @@ class ImageDocument:
     def load(self, path: str) -> None:
         """Load an image with EXIF orientation applied and reset all edit state."""
         raw = Image.open(path)
+        # Track the original file through renames, aliases and Save As. Edits
+        # only retain eight bits per channel, even for an animated PNG.
+        source = Path(path).stat() if image_ops.is_high_depth_grayscale(raw) else None
         # Only real animation formats: camera JPEGs are MPO files whose extra
         # "frames" are previews/stereo pairs, not an animation.
         if (
@@ -112,11 +117,14 @@ class ImageDocument:
             and getattr(raw, "n_frames", 1) > 1
         ):
             self._load_animated(raw, path)
+            self._high_depth_source = source
             return
 
         image, self.metadata = image_ops.load_oriented_with_metadata(path)
+        image = image_ops.display_grayscale(image, raw.format)
         if image.mode not in ("RGB", "RGBA"):
             image = image.convert("RGBA" if "transparency" in image.info or image.mode in ("P", "LA") else "RGB")
+        self._high_depth_source = source
         self.path = str(path)
         # Loaded images are never mutated in place (every edit builds a new
         # image), so original and base_image can share one object.
@@ -142,7 +150,7 @@ class ImageDocument:
         durations: list[int] = []
         disposals: list[int] = []
         for frame in ImageSequence.Iterator(raw):
-            frames.append(frame.convert("RGBA"))
+            frames.append(image_ops.display_grayscale(frame, raw.format).convert("RGBA"))
             durations.append(frame.info.get("duration") or DEFAULT_FRAME_DURATION_MS)
             disposals.append(getattr(frame, "disposal_method", 2))
 
@@ -189,6 +197,15 @@ class ImageDocument:
         target = path or self.path
         if not target:
             raise ValueError("No destination path given")
+        if (
+            self._high_depth_source is not None
+            and Path(target).exists()
+            and os.path.samestat(self._high_depth_source, Path(target).stat())
+        ):
+            raise ValueError(
+                "This image was converted to 8 bits for editing. "
+                "Use Save As with a different filename to preserve the high-bit-depth original."
+            )
         # Bake any live (uncommitted) adjustments into base_image first, so
         # the in-memory state matches exactly what's written to disk. Saving
         # preview_image() without this leaves base_image stale: resetting

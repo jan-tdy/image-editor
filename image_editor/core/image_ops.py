@@ -282,6 +282,47 @@ def metadata_save_kwargs(
     }
 
 
+def is_high_depth_grayscale(image: Image.Image) -> bool:
+    return image.mode.startswith("I;16") or image.mode in ("I", "F")
+
+
+def display_grayscale(image: Image.Image, source_format: str | None = None) -> Image.Image:
+    """Map high-depth grayscale to the editor's 8-bit range before RGB conversion.
+
+    Pillow clips rather than scales values above 255 in convert("RGB").
+    Keep the fixed scale for unsigned 16-bit images, including dark frames.
+    Signed integer and floating-point data have no fixed brightness range.
+    """
+    if not is_high_depth_grayscale(image):
+        return image
+
+    values = np.asarray(image)
+    # Pillow 10 decodes 16-bit grayscale PNGs as mode I. EXIF transpose
+    # creates a copy without its file format, so keep that hint separately.
+    if image.mode.startswith("I;16") or (image.mode == "I" and source_format == "PNG"):
+        gray = (values >> 8).astype(np.uint8)
+    else:
+        # Use double precision so subtraction cannot overflow for signed
+        # integer extremes or for large, opposite-sign floating-point values.
+        data = values.astype(np.float64)
+        finite = np.isfinite(data)
+        if finite.any():
+            low = data.min(where=finite, initial=np.inf)
+            high = data.max(where=finite, initial=-np.inf)
+            if high > low:
+                data -= low
+                data /= high - low
+                data *= 255
+        data[~finite] = 0
+        gray = data.clip(0, 255).astype(np.uint8)
+
+    result = Image.fromarray(gray)
+    if "transparency" in image.info:
+        # Compare before quantization: distinct inputs can share one gray level.
+        result.putalpha(Image.fromarray((values != image.info["transparency"]).astype(np.uint8) * 255))
+    return result
+
+
 def load_thumbnail(path: str, size: int) -> Image.Image:
     """Open an image already downscaled to roughly ``size``, oriented upright.
 
@@ -295,9 +336,11 @@ def load_thumbnail(path: str, size: int) -> Image.Image:
     a near-instant one.
     """
     img = Image.open(path)
+    source_format = img.format
     img.draft("RGB", (size, size))
     img = ImageOps.exif_transpose(img)
     img.load()
+    img = display_grayscale(img, source_format)
     img.thumbnail((size, size), Image.Resampling.LANCZOS)
     return img
 
