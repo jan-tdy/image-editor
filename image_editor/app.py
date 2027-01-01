@@ -885,10 +885,15 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def _confirm_discard_if_dirty(self) -> bool:
+    def _confirm_discard_if_dirty(self, defer_discard: bool = False) -> bool:
         """Ask before an in-memory edit is about to be replaced/discarded.
         Returns False if the caller should abort (user cancelled, or a
-        chosen Save failed)."""
+        chosen Save failed).
+
+        With ``defer_discard`` a "Discard" answer leaves the dirty flag set, so
+        a caller that can still bail out afterwards (e.g. a cancelled rename
+        prompt) does not lose the on-screen edits silently; that caller must
+        clear ``document.dirty`` itself once the operation is committed."""
         if self.document is None or not self.document.dirty:
             return True
         name = Path(self.document.path).name if self.document.path else "this image"
@@ -911,7 +916,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001
                 QMessageBox.critical(self, "Save failed", str(exc))
                 return False
-        else:  # Discard
+        elif not defer_discard:  # Discard
             self.document.dirty = False
         return True
 
@@ -1102,7 +1107,7 @@ class MainWindow(QMainWindow):
         entry = self.navigator.current()
         if entry is None:
             return
-        if not self._confirm_discard_if_dirty():
+        if not self._confirm_discard_if_dirty(defer_discard=True):
             return
         old_path = Path(entry.path)
         new_name, ok = QInputDialog.getText(self, "Rename File", "New name:", text=old_path.stem)
@@ -1125,8 +1130,11 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.critical(self, "Rename failed", str(exc))
             return
-        if self.document is not None and self.document.path == str(old_path):
-            self.document.path = str(new_path)
+        if self.document is not None:
+            # Rename committed: the user's "Discard" now takes effect.
+            self.document.dirty = False
+            if self.document.path == str(old_path):
+                self.document.path = str(new_path)
         self.navigator.refresh()
         self.thumbnail_panel.load_folder(self.navigator.folder)
         self.open_media(str(new_path), sync_thumbnail=True)
@@ -1135,7 +1143,7 @@ class MainWindow(QMainWindow):
         entry = self.navigator.current()
         if entry is None:
             return
-        if not self._confirm_discard_if_dirty():
+        if not self._confirm_discard_if_dirty(defer_discard=True):
             return
         verb = "move to the trash" if send2trash else "permanently delete"
         if QMessageBox.question(
@@ -1151,6 +1159,9 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Delete failed", str(exc))
             return
 
+        if self.document is not None:
+            # Delete committed: the user's "Discard" now takes effect.
+            self.document.dirty = False
         folder = self.navigator.folder
         self.navigator.refresh()
         self.thumbnail_panel.load_folder(folder)
