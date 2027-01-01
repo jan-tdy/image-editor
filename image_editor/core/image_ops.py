@@ -303,22 +303,24 @@ def load_thumbnail(path: str, size: int) -> Image.Image:
 
 
 def atomic_save_image(image: Image.Image, out_path: str | Path, **save_kwargs) -> None:
-    """Save ``image`` to a sibling temp file and ``os.replace`` over ``out_path``.
+    """Encode ``image`` to a temporary file and ``os.replace`` over ``out_path``.
 
     Preserves existing file permissions and symlink targets, and removes the
     temporary file if encoding or writing fails.
     """
     out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     # Match direct-save behavior for symlinked destinations:
     # write beside the target and replace the target, leaving the link intact.
     target_path = out_path.resolve(strict=False) if out_path.is_symlink() else out_path
     existing_mode = stat.S_IMODE(target_path.stat().st_mode) if target_path.exists() else None
 
+    # Stay on the same filesystem without creating directories until encoding succeeds.
+    temp_dir = target_path.parent
+    while not temp_dir.exists() and temp_dir != temp_dir.parent:
+        temp_dir = temp_dir.parent
+
     while True:
-        temp_path = target_path.with_name(
-            f".tmp-{uuid.uuid4().hex}{out_path.suffix}"
-        )
+        temp_path = temp_dir / f".tmp-{uuid.uuid4().hex}{out_path.suffix}"
         try:
             # Exclusive creation avoids races; the normal 0o666 mode is
             # filtered by the process umask just like a regular image save.
@@ -332,6 +334,7 @@ def atomic_save_image(image: Image.Image, out_path: str | Path, **save_kwargs) -
         if existing_mode is not None:
             os.chmod(temp_path, existing_mode)
         image.save(temp_path, **save_kwargs)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         os.replace(temp_path, target_path)
     finally:
         try:

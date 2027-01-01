@@ -138,6 +138,49 @@ class MainWindowRegressionTests(unittest.TestCase):
         with patch("image_editor.app.QMessageBox", _FakeMessageBox):
             return MainWindow._confirm_discard_if_dirty(window)
 
+    def test_save_as_uses_filter_only_for_extensionless_names(self):
+        cases = [
+            ("photo", "PNG (*.png)", "photo.png"),
+            ("photo", "JPEG (*.jpg *.jpeg)", "photo.jpg"),
+            ("photo", "TIFF (*.tif *.tiff)", "photo.tif"),
+            ("photo.JPEG", "PNG (*.png)", "photo.JPEG"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, selected, expected in cases:
+                with self.subTest(name=name, selected=selected):
+                    window = Mock()
+                    result = (str(Path(tmp) / name), selected)
+                    with patch("image_editor.app.QFileDialog.getSaveFileName", return_value=result):
+                        MainWindow.save_current_as(window)
+                    target = str(Path(tmp) / expected)
+                    window.document.save.assert_called_once_with(target)
+                    window.navigator.select.assert_called_once_with(target)
+
+    def test_save_as_confirms_overwrite_after_adding_extension(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "photo.png"
+            target.touch()
+            result = (str(target.with_suffix("")), "PNG (*.png)")
+            with patch("image_editor.app.QFileDialog.getSaveFileName", return_value=result), \
+                    patch("image_editor.app.QMessageBox.question") as question:
+                window = Mock()
+                question.return_value = QMessageBox.StandardButton.No
+                MainWindow.save_current_as(window)
+                question.assert_called_once()
+                window.document.save.assert_not_called()
+                question.return_value = QMessageBox.StandardButton.Yes
+                MainWindow.save_current_as(window)
+                window.document.save.assert_called_once_with(str(target))
+
+    def test_save_as_rejects_unknown_extension_before_saving(self):
+        window = Mock()
+        result = ("photo.xyz", "PNG (*.png)")
+        with patch("image_editor.app.QFileDialog.getSaveFileName", return_value=result), \
+                patch("image_editor.app.QMessageBox.warning") as warning:
+            MainWindow.save_current_as(window)
+        window.document.save.assert_not_called()
+        self.assertIn(".png", warning.call_args.args[2])
+
     def test_clean_or_missing_document_never_prompts(self):
         self.assertTrue(self.confirm(None, QMessageBox.StandardButton.Cancel))
         self.assertTrue(self.confirm(SimpleNamespace(dirty=False), QMessageBox.StandardButton.Cancel))

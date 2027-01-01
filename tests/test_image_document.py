@@ -122,6 +122,18 @@ class ImageDocumentTests(unittest.TestCase):
         document.undo()
         self.assertEqual(list(document.base_image.getdata()), list(edited.getdata()))
 
+    def test_save_as_creates_directories_only_after_encoding(self):
+        document = ImageDocument(str(self.path))
+        target = self.path.parent / "new" / "nested" / "photo.png"
+        with patch.object(Image.Image, "save", side_effect=OSError("cannot encode")):
+            with self.assertRaisesRegex(OSError, "cannot encode"):
+                document.save(str(target))
+        self.assertFalse((self.path.parent / "new").exists())
+        self.assertEqual(list(self.path.parent.glob(".tmp-*")), [])
+        document.save(str(target))
+        with Image.open(target) as saved:
+            self.assertEqual(saved.format, "PNG")
+
     def test_unloaded_document_rejects_preview_and_save(self):
         document = ImageDocument()
         with self.assertRaises(RuntimeError):

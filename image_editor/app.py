@@ -63,7 +63,15 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     send2trash = None
 
-SAVE_FILTERS = "JPEG (*.jpg *.jpeg);;PNG (*.png);;BMP (*.bmp);;TIFF (*.tif *.tiff);;WEBP (*.webp);;GIF (*.gif)"
+SAVE_EXTENSIONS = {
+    "JPEG (*.jpg *.jpeg)": ".jpg",
+    "PNG (*.png)": ".png",
+    "BMP (*.bmp)": ".bmp",
+    "TIFF (*.tif *.tiff)": ".tif",
+    "WEBP (*.webp)": ".webp",
+    "GIF (*.gif)": ".gif",
+}
+SAVE_FILTERS = ";;".join(SAVE_EXTENSIONS)
 SLIDESHOW_INTERVALS = {"2 seconds": 2, "3 seconds": 3, "5 seconds": 5, "10 seconds": 10}
 
 # The app previously carried no stylesheet at all, so toolbar buttons,
@@ -1076,8 +1084,23 @@ class MainWindow(QMainWindow):
         if not self._guard_image():
             return
         start = self.document.path or ""
-        path, _ = QFileDialog.getSaveFileName(self, "Save Image As", start, SAVE_FILTERS)
+        path, selected_filter = QFileDialog.getSaveFileName(self, "Save Image As", start, SAVE_FILTERS)
         if not path:
+            return
+        if not Path(path).suffix and selected_filter in SAVE_EXTENSIONS:
+            path += SAVE_EXTENSIONS[selected_filter]
+            # The dialog checked only the original name for an overwrite.
+            if os.path.lexists(path) and QMessageBox.question(
+                self, "Replace file?", f"{Path(path).name} already exists. Replace it?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        if Path(path).suffix.lower() not in IMAGE_EXTENSIONS:
+            QMessageBox.warning(
+                self, "Unsupported image format",
+                f"Use one of these file extensions: {', '.join(sorted(IMAGE_EXTENSIONS))}.",
+            )
             return
         try:
             was_animated = self.document.is_animated
