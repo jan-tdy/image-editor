@@ -152,6 +152,32 @@ class MainWindowRegressionTests(unittest.TestCase):
         self.assertTrue(self.confirm(document, QMessageBox.StandardButton.Discard))
         self.assertFalse(document.dirty)
 
+    def test_deferred_discard_keeps_dirty_flag_until_caller_commits(self):
+        document = SimpleNamespace(dirty=True, path="/tmp/photo.png")
+        _FakeMessageBox.choice = QMessageBox.StandardButton.Discard
+        window = SimpleNamespace(document=document)
+        with patch("image_editor.app.QMessageBox", _FakeMessageBox):
+            self.assertTrue(MainWindow._confirm_discard_if_dirty(window, defer_discard=True))
+        self.assertTrue(document.dirty)
+
+    def test_cancelled_rename_after_discard_keeps_edits_dirty(self):
+        entry = MediaEntry("/tmp/original.png", is_video=False)
+        document = SimpleNamespace(dirty=True, path="/tmp/original.png")
+        window = SimpleNamespace(
+            document=document,
+            navigator=SimpleNamespace(current=Mock(return_value=entry)),
+        )
+        window._confirm_discard_if_dirty = lambda defer_discard=False: MainWindow._confirm_discard_if_dirty(
+            window, defer_discard
+        )
+        _FakeMessageBox.choice = QMessageBox.StandardButton.Discard
+        with (
+            patch("image_editor.app.QInputDialog.getText", return_value=("", False)),
+            patch("image_editor.app.QMessageBox", _FakeMessageBox),
+        ):
+            MainWindow.rename_current(window)
+        self.assertTrue(document.dirty)
+
     def test_unsaved_changes_save_invokes_document_save(self):
         document = SimpleNamespace(dirty=True, path="/tmp/photo.png", save=Mock())
         self.assertTrue(self.confirm(document, QMessageBox.StandardButton.Save))
